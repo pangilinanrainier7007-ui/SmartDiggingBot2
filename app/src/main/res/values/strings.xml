@@ -1,0 +1,5 @@
+
+<resources>
+    <string name="app_name">Smart Digging Bot</string>
+    <string name="accessibility_description">Allows user-configured touchscreen gestures for Smart Digging Bot.</string>
+</resources>
