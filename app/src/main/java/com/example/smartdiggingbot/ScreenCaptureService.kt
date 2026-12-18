@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -18,7 +19,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.DisplayMetrics
+import android.util.Log
 import android.view.WindowManager
 
 class ScreenCaptureService : Service() {
@@ -29,6 +32,9 @@ class ScreenCaptureService : Service() {
 
     private val channelId = "smart_digging_capture"
     private val handler = Handler(Looper.getMainLooper())
+
+    private var lastAnalysisTime = 0L
+    private var frameCount = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -110,7 +116,20 @@ class ScreenCaptureService : Service() {
         imageReader?.setOnImageAvailableListener(
             { reader ->
                 val image = reader.acquireLatestImage()
-                image?.close()
+
+                if (image != null) {
+                    try {
+                        analyzeFrame(image)
+                    } catch (e: Exception) {
+                        Log.e(
+                            "SmartDiggingBot",
+                            "Frame analysis error",
+                            e
+                        )
+                    } finally {
+                        image.close()
+                    }
+                }
             },
             handler
         )
@@ -134,6 +153,62 @@ class ScreenCaptureService : Service() {
             imageReader?.surface,
             null,
             handler
+        )
+    }
+
+    private fun analyzeFrame(image: Image) {
+        frameCount++
+
+        val now = SystemClock.elapsedRealtime()
+
+        if (now - lastAnalysisTime < 1000L) {
+            return
+        }
+
+        lastAnalysisTime = now
+
+        val plane = image.planes[0]
+        val buffer = plane.buffer
+
+        val width = image.width
+        val height = image.height
+        val rowStride = plane.rowStride
+        val pixelStride = plane.pixelStride
+
+        var totalBrightness = 0L
+        var samples = 0
+
+        val stepX = maxOf(1, width / 40)
+        val stepY = maxOf(1, height / 40)
+
+        for (y in 0 until height step stepY) {
+            for (x in 0 until width step stepX) {
+
+                val index =
+                    y * rowStride + x * pixelStride
+
+                if (index + 2 >= buffer.limit()) {
+                    continue
+                }
+
+                val red = buffer.get(index).toInt() and 0xFF
+                val green = buffer.get(index + 1).toInt() and 0xFF
+                val blue = buffer.get(index + 2).toInt() and 0xFF
+
+                val brightness =
+                    (red * 299L + green * 587L + blue * 114L) / 1000L
+
+                totalBrightness += brightness
+                samples++
+            }
+        }
+
+        val averageBrightness =
+            if (samples > 0) totalBrightness / samples else 0L
+
+        Log.d(
+            "SmartDiggingBot",
+            "Frame $frameCount | ${width}x${height} | Brightness: $averageBrightness"
         )
     }
 
@@ -162,7 +237,7 @@ class ScreenCaptureService : Service() {
 
         return builder
             .setContentTitle("Smart Digging Bot")
-            .setContentText("Screen capture is active")
+            .setContentText("Screen image processing is active")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setOngoing(true)
             .build()
