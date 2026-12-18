@@ -1,9 +1,9 @@
-
 package com.example.smartdiggingbot
 
+import android.content.Context
 import android.content.Intent
+import android.media.projection.MediaProjectionManager
 import android.os.Bundle
-import android.provider.Settings
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -11,8 +11,19 @@ import androidx.appcompat.app.AppCompatActivity
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var projectionManager: MediaProjectionManager
+    private lateinit var statusText: TextView
+
+    companion object {
+        private const val SCREEN_CAPTURE_REQUEST = 100
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        projectionManager = getSystemService(
+            Context.MEDIA_PROJECTION_SERVICE
+        ) as MediaProjectionManager
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -21,7 +32,7 @@ class MainActivity : AppCompatActivity() {
 
         val title = TextView(this).apply {
             text = "SMART DIGGING BOT"
-            textSize = 24f
+            textSize = 25f
         }
 
         layout.addView(title)
@@ -30,16 +41,13 @@ class MainActivity : AppCompatActivity() {
             text = """
                 Realme Android Edition
 
-                Planned features:
-                1. Smart hole detection
-                2. Character tracking
-                3. Zoom-adaptive detection
-                4. Crab detection
-                5. Sword selection and crab attacks
-                6. No-shovel emergency pause
-                7. Automatic tracking recovery
+                Screen Capture Prototype
 
-                Current version: Prototype
+                Next features:
+                - Character tracking
+                - Hole detection
+                - Crab recognition
+                - No-shovel emergency stop
             """.trimIndent()
             textSize = 16f
             setPadding(0, 24, 0, 24)
@@ -47,16 +55,77 @@ class MainActivity : AppCompatActivity() {
 
         layout.addView(description)
 
-        val button = Button(this).apply {
-            text = "Accessibility Settings"
+        statusText = TextView(this).apply {
+            text = "Status: Stopped"
+            textSize = 16f
+            setPadding(0, 20, 0, 20)
+        }
+
+        layout.addView(statusText)
+
+        val startButton = Button(this).apply {
+            text = "START SCREEN CAPTURE"
             setOnClickListener {
-                startActivity(
-                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                val captureIntent =
+                    projectionManager.createScreenCaptureIntent()
+
+                startActivityForResult(
+                    captureIntent,
+                    SCREEN_CAPTURE_REQUEST
                 )
             }
         }
 
-        layout.addView(button)
+        layout.addView(startButton)
+
+        val stopButton = Button(this).apply {
+            text = "STOP SCREEN CAPTURE"
+            setOnClickListener {
+                stopService(
+                    Intent(
+                        this@MainActivity,
+                        ScreenCaptureService::class.java
+                    )
+                )
+
+                statusText.text = "Status: Stopped"
+            }
+        }
+
+        layout.addView(stopButton)
+
         setContentView(layout)
+    }
+
+    @Deprecated("Deprecated in Android API")
+    override fun onActivityResult(
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?
+    ) {
+        super.onActivityResult(requestCode, resultCode, data)
+
+        if (requestCode == SCREEN_CAPTURE_REQUEST) {
+
+            if (resultCode == RESULT_OK && data != null) {
+
+                val serviceIntent = Intent(
+                    this,
+                    ScreenCaptureService::class.java
+                ).apply {
+                    putExtra("resultCode", resultCode)
+                    putExtra("permissionData", data)
+                }
+
+                startForegroundService(serviceIntent)
+
+                statusText.text =
+                    "Status: Screen capture permission granted"
+
+            } else {
+                statusText.text =
+                    "Status: Screen capture permission denied"
+            }
+        }
     }
 }
