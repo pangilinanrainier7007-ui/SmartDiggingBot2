@@ -15,8 +15,11 @@ import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.DisplayMetrics
+import android.view.WindowManager
 
 class ScreenCaptureService : Service() {
 
@@ -25,6 +28,7 @@ class ScreenCaptureService : Service() {
     private var imageReader: ImageReader? = null
 
     private val channelId = "smart_digging_capture"
+    private val handler = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
         super.onCreate()
@@ -37,23 +41,28 @@ class ScreenCaptureService : Service() {
         startId: Int
     ): Int {
 
-        startForeground(
-            1001,
-            createNotification(),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-        )
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(
+                1001,
+                createNotification(),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            )
+        } else {
+            startForeground(1001, createNotification())
+        }
 
         val resultCode = intent?.getIntExtra("resultCode", 0) ?: 0
 
-        val permissionData = if (Build.VERSION.SDK_INT >= 33) {
-            intent?.getParcelableExtra(
-                "permissionData",
-                Intent::class.java
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            intent?.getParcelableExtra("permissionData")
-        }
+        val permissionData: Intent? =
+            if (Build.VERSION.SDK_INT >= 33) {
+                intent?.getParcelableExtra(
+                    "permissionData",
+                    Intent::class.java
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                intent?.getParcelableExtra("permissionData")
+            }
 
         if (permissionData == null) {
             stopSelf()
@@ -75,18 +84,17 @@ class ScreenCaptureService : Service() {
         }
 
         startCapture()
-
         return START_NOT_STICKY
     }
 
     private fun startCapture() {
         val metrics = DisplayMetrics()
 
-        @Suppress("DEPRECATION")
-        val display = windowManager.defaultDisplay
+        val windowManager =
+            getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
         @Suppress("DEPRECATION")
-        display.getRealMetrics(metrics)
+        windowManager.defaultDisplay.getRealMetrics(metrics)
 
         val width = metrics.widthPixels
         val height = metrics.heightPixels
@@ -104,17 +112,17 @@ class ScreenCaptureService : Service() {
                 val image = reader.acquireLatestImage()
                 image?.close()
             },
-            null
+            handler
         )
 
         projection?.registerCallback(
             object : MediaProjection.Callback() {
                 override fun onStop() {
-                    releaseCapture()
+                    releaseCapture(false)
                     stopSelf()
                 }
             },
-            null
+            handler
         )
 
         virtualDisplay = projection?.createVirtualDisplay(
@@ -125,33 +133,32 @@ class ScreenCaptureService : Service() {
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             imageReader?.surface,
             null,
-            null
+            handler
         )
     }
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (Build.VERSION.SDK_INT >= 26) {
             val channel = NotificationChannel(
                 channelId,
                 "Smart Digging Screen Capture",
                 NotificationManager.IMPORTANCE_LOW
             )
 
-            val manager = getSystemService(
+            getSystemService(
                 NotificationManager::class.java
-            )
-
-            manager.createNotificationChannel(channel)
+            ).createNotificationChannel(channel)
         }
     }
 
     private fun createNotification(): Notification {
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, channelId)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
+        val builder =
+            if (Build.VERSION.SDK_INT >= 26) {
+                Notification.Builder(this, channelId)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(this)
+            }
 
         return builder
             .setContentTitle("Smart Digging Bot")
@@ -161,19 +168,24 @@ class ScreenCaptureService : Service() {
             .build()
     }
 
-    private fun releaseCapture() {
+    private fun releaseCapture(stopProjection: Boolean) {
+        val oldProjection = projection
+        projection = null
+
         virtualDisplay?.release()
         virtualDisplay = null
 
+        imageReader?.setOnImageAvailableListener(null, null)
         imageReader?.close()
         imageReader = null
 
-        projection?.stop()
-        projection = null
+        if (stopProjection) {
+            oldProjection?.stop()
+        }
     }
 
     override fun onDestroy() {
-        releaseCapture()
+        releaseCapture(true)
         super.onDestroy()
     }
 
