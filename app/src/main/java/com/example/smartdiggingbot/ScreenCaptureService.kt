@@ -36,7 +36,7 @@ class ScreenCaptureService : Service() {
     private var lastAnalysisTime = 0L
     private var frameCount = 0L
 
-    private val motionAnalyzer = MotionAnalyzer()
+    private val regionalAnalyzer = RegionalMotionAnalyzer()
 
     override fun onCreate() {
         super.onCreate()
@@ -96,6 +96,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun startCapture() {
+
         val metrics = DisplayMetrics()
 
         val windowManager =
@@ -159,6 +160,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun analyzeFrame(image: Image) {
+
         frameCount++
 
         val now = SystemClock.elapsedRealtime()
@@ -179,7 +181,10 @@ class ScreenCaptureService : Service() {
 
         var totalBrightness = 0L
         var samples = 0
-        val pixelSamples = mutableListOf<Int>()
+
+        val regions = Array(4) {
+            mutableListOf<Int>()
+        }
 
         val stepX = maxOf(1, width / 40)
         val stepY = maxOf(1, height / 40)
@@ -194,32 +199,58 @@ class ScreenCaptureService : Service() {
                     continue
                 }
 
-                val red = buffer.get(index).toInt() and 0xFF
-                val green = buffer.get(index + 1).toInt() and 0xFF
-                val blue = buffer.get(index + 2).toInt() and 0xFF
+                val red =
+                    buffer.get(index).toInt() and 0xFF
+
+                val green =
+                    buffer.get(index + 1).toInt() and 0xFF
+
+                val blue =
+                    buffer.get(index + 2).toInt() and 0xFF
 
                 val brightness =
-                    (red * 299L + green * 587L + blue * 114L) / 1000L
+                    (red * 299L +
+                     green * 587L +
+                     blue * 114L) / 1000L
 
                 totalBrightness += brightness
-                pixelSamples.add(brightness.toInt())
                 samples++
+
+                val isRight = x >= width / 2
+                val isBottom = y >= height / 2
+
+                val regionIndex = when {
+                    !isRight && !isBottom -> 0
+                    isRight && !isBottom -> 1
+                    !isRight && isBottom -> 2
+                    else -> 3
+                }
+
+                regions[regionIndex].add(
+                    brightness.toInt()
+                )
             }
         }
 
-        val motionResult = motionAnalyzer.analyze(
-            pixelSamples.toIntArray()
+        val movement = regionalAnalyzer.analyze(
+            regions.map { it.toIntArray() }
         )
 
         val averageBrightness =
-            if (samples > 0) totalBrightness / samples else 0L
+            if (samples > 0) {
+                totalBrightness / samples
+            } else {
+                0L
+            }
 
         Log.d(
             "SmartDiggingBot",
             "Frame $frameCount | " +
-            "Resolution: ${width}x${height} | " +
             "Brightness: $averageBrightness | " +
-            "Movement: ${motionResult.motionPercent}%"
+            "Top-left: ${movement[0]}% | " +
+            "Top-right: ${movement[1]}% | " +
+            "Bottom-left: ${movement[2]}% | " +
+            "Bottom-right: ${movement[3]}%"
         )
 
         updateProcessingNotification(
@@ -227,7 +258,7 @@ class ScreenCaptureService : Service() {
             width,
             height,
             averageBrightness,
-            motionResult.motionPercent
+            movement
         )
     }
 
@@ -236,18 +267,25 @@ class ScreenCaptureService : Service() {
         width: Int,
         height: Int,
         brightness: Long,
-        movement: Int
+        movement: IntArray
     ) {
-        val notification = Notification.Builder(this, channelId)
+
+        val notification = Notification.Builder(
+            this,
+            channelId
+        )
             .setContentTitle("Smart Digging Bot")
-            .setContentText("Screen movement analysis active")
+            .setContentText("Regional movement detection active")
             .setStyle(
                 Notification.BigTextStyle().bigText(
                     "Processing active\n" +
                     "Frames analyzed: $frames\n" +
                     "Resolution: ${width}x${height}\n" +
-                    "Average brightness: $brightness\n" +
-                    "Screen movement: $movement%"
+                    "Average brightness: $brightness\n\n" +
+                    "TOP LEFT: ${movement[0]}%\n" +
+                    "TOP RIGHT: ${movement[1]}%\n" +
+                    "BOTTOM LEFT: ${movement[2]}%\n" +
+                    "BOTTOM RIGHT: ${movement[3]}%"
                 )
             )
             .setSmallIcon(android.R.drawable.ic_menu_view)
@@ -262,7 +300,9 @@ class ScreenCaptureService : Service() {
     }
 
     private fun createNotificationChannel() {
+
         if (Build.VERSION.SDK_INT >= 26) {
+
             val channel = NotificationChannel(
                 channelId,
                 "Smart Digging Screen Capture",
@@ -276,6 +316,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun createNotification(): Notification {
+
         return Notification.Builder(this, channelId)
             .setContentTitle("Smart Digging Bot")
             .setContentText("Screen capture is active")
@@ -285,6 +326,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun releaseCapture(stopProjection: Boolean) {
+
         val oldProjection = projection
         projection = null
 
@@ -306,4 +348,67 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+}
+
+private class RegionalMotionAnalyzer {
+
+    private var previousRegions: List<IntArray>? = null
+
+    fun analyze(
+        currentRegions: List<IntArray>,
+        threshold: Int = 25
+    ): IntArray {
+
+        val previous = previousRegions
+
+        if (
+            previous == null ||
+            previous.size != currentRegions.size
+        ) {
+            previousRegions = currentRegions.map {
+                it.copyOf()
+            }
+
+            return IntArray(4) { 0 }
+        }
+
+        val results = IntArray(4)
+
+        for (region in 0 until 4) {
+
+            val current = currentRegions[region]
+            val old = previous[region]
+
+            if (current.size != old.size || current.isEmpty()) {
+                results[region] = 0
+                continue
+            }
+
+            var changedCells = 0
+
+            for (i in current.indices) {
+
+                val difference = kotlin.math.abs(
+                    current[i] - old[i]
+                )
+
+                if (difference >= threshold) {
+                    changedCells++
+                }
+            }
+
+            results[region] =
+                (changedCells * 100) / current.size
+        }
+
+        previousRegions = currentRegions.map {
+            it.copyOf()
+        }
+
+        return results
+    }
+
+    fun reset() {
+        previousRegions = null
+    }
 }
