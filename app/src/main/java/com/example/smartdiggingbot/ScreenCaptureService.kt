@@ -1,3 +1,4 @@
+
 package com.example.smartdiggingbot
 
 import android.app.Notification
@@ -34,6 +35,8 @@ class ScreenCaptureService : Service() {
 
     private var lastAnalysisTime = 0L
     private var frameCount = 0L
+
+    private val motionAnalyzer = MotionAnalyzer()
 
     override fun onCreate() {
         super.onCreate()
@@ -176,6 +179,7 @@ class ScreenCaptureService : Service() {
 
         var totalBrightness = 0L
         var samples = 0
+        val pixelSamples = mutableListOf<Int>()
 
         val stepX = maxOf(1, width / 40)
         val stepY = maxOf(1, height / 40)
@@ -198,23 +202,32 @@ class ScreenCaptureService : Service() {
                     (red * 299L + green * 587L + blue * 114L) / 1000L
 
                 totalBrightness += brightness
+                pixelSamples.add(brightness.toInt())
                 samples++
             }
         }
+
+        val motionResult = motionAnalyzer.analyze(
+            pixelSamples.toIntArray()
+        )
 
         val averageBrightness =
             if (samples > 0) totalBrightness / samples else 0L
 
         Log.d(
             "SmartDiggingBot",
-            "Frame $frameCount | ${width}x${height} | Brightness: $averageBrightness"
+            "Frame $frameCount | " +
+            "Resolution: ${width}x${height} | " +
+            "Brightness: $averageBrightness | " +
+            "Movement: ${motionResult.motionPercent}%"
         )
 
         updateProcessingNotification(
             frameCount,
             width,
             height,
-            averageBrightness
+            averageBrightness,
+            motionResult.motionPercent
         )
     }
 
@@ -222,17 +235,19 @@ class ScreenCaptureService : Service() {
         frames: Long,
         width: Int,
         height: Int,
-        brightness: Long
+        brightness: Long,
+        movement: Int
     ) {
         val notification = Notification.Builder(this, channelId)
             .setContentTitle("Smart Digging Bot")
-            .setContentText("Screen processing active")
+            .setContentText("Screen movement analysis active")
             .setStyle(
                 Notification.BigTextStyle().bigText(
                     "Processing active\n" +
                     "Frames analyzed: $frames\n" +
                     "Resolution: ${width}x${height}\n" +
-                    "Average brightness: $brightness"
+                    "Average brightness: $brightness\n" +
+                    "Screen movement: $movement%"
                 )
             )
             .setSmallIcon(android.R.drawable.ic_menu_view)
