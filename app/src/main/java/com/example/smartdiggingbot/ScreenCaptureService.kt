@@ -1,4 +1,3 @@
-
 package com.example.smartdiggingbot
 
 import android.app.Notification
@@ -210,6 +209,41 @@ class ScreenCaptureService : Service() {
             "SmartDiggingBot",
             "Frame $frameCount | ${width}x${height} | Brightness: $averageBrightness"
         )
+
+        updateProcessingNotification(
+            frameCount,
+            width,
+            height,
+            averageBrightness
+        )
+    }
+
+    private fun updateProcessingNotification(
+        frames: Long,
+        width: Int,
+        height: Int,
+        brightness: Long
+    ) {
+        val notification = Notification.Builder(this, channelId)
+            .setContentTitle("Smart Digging Bot")
+            .setContentText("Screen processing active")
+            .setStyle(
+                Notification.BigTextStyle().bigText(
+                    "Processing active\n" +
+                    "Frames analyzed: $frames\n" +
+                    "Resolution: ${width}x${height}\n" +
+                    "Average brightness: $brightness"
+                )
+            )
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setOngoing(true)
+            .build()
+
+        val manager = getSystemService(
+            NotificationManager::class.java
+        )
+
+        manager.notify(1001, notification)
     }
 
     private fun createNotificationChannel() {
@@ -227,17 +261,9 @@ class ScreenCaptureService : Service() {
     }
 
     private fun createNotification(): Notification {
-        val builder =
-            if (Build.VERSION.SDK_INT >= 26) {
-                Notification.Builder(this, channelId)
-            } else {
-                @Suppress("DEPRECATION")
-                Notification.Builder(this)
-            }
-
-        return builder
+        return Notification.Builder(this, channelId)
             .setContentTitle("Smart Digging Bot")
-            .setContentText("Screen image processing is active")
+            .setContentText("Screen capture is active")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setOngoing(true)
             .build()
